@@ -3,4 +3,6 @@
 *.task binary
 *.woff2 binary
 *.png binary
+*.jpg binary
+*.bin binary
 public/vendor/** -text
