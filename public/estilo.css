@@ -63,12 +63,20 @@ button, .boton { font: 600 16px/1.5 "Geist", system-ui, sans-serif; color: var(-
 
 /* Rutina */
 .lista { list-style: none; padding: 0; margin-top: 32px; display: grid; gap: 32px; }
-.lista .fila { display: grid; grid-template-columns: 1fr auto; gap: 0 16px; }
+.lista .fila { display: grid; grid-template-columns: 88px 1fr auto; grid-template-rows: auto auto 1fr; gap: 0 16px; }
+.lista .mini { grid-row: 1 / span 3; width: 88px; height: 88px; border-radius: 16px; background: var(--linea); }
+.lista .fila > p, .lista .fila > button { grid-column: 2 / span 2; }
 .lista .hecho h2 { color: var(--gris); text-decoration: line-through; }
-.crono { display: grid; gap: 24px; }
-.crono .gigante { font-size: min(64vw, 32dvh, 296px); font-variant-numeric: tabular-nums; }
-.crono .paso { font-size: 18px; min-height: 108px; }
-.crono .pie { display: grid; gap: 8px; }
+.crono { position: relative; display: grid; gap: 8px; padding-top: 16px; }
+.crono .gigante { position: absolute; top: 48px; left: 24px; z-index: 1; margin: 0; font-size: 104px; font-variant-numeric: tabular-nums; pointer-events: none; }
+.crono .marco { margin: 0 -24px; height: min(41dvh, 400px); min-height: 240px; }
+.crono .marco canvas { display: block; width: 100%; height: 100%; }
+.crono .fase { min-height: 27px; font-size: 18px; font-weight: 700; }
+.crono .paso { font-size: 18px; min-height: 81px; }
+.crono .pie { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; margin-bottom: 16px; }
+.crono .pie .boton { grid-column: 1 / -1; }
+.crono.sin-imagen .marco, .crono.sin-imagen .fase { display: none; }
+.crono.sin-imagen .gigante { position: static; font-size: min(64vw, 32dvh, 296px); }
 
 /* Historial */
 .pareja { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 32px; }

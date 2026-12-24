@@ -1,6 +1,7 @@
 import { juntar, ordenar, cambio, PARES, ZONAS } from "./simetria.js";
 import { EJERCICIOS, duracion, rutina } from "./ejercicios.js";
 import * as datos from "./datos.js";
+import { animar, miniatura } from "./guia.js";
 
 const DIA = 864e5, ESPERA = 14 * DIA;
 const NOMBRES = { cejas: "Cejas", ojos: "Ojos", nariz: "Nariz", boca: "Boca", mandibula: "Mandíbula" };
@@ -188,35 +189,43 @@ async function verRutina() {
   const ultima = lista.at(-1), ids = rutina(ultima && ordenar(ultima.resultado.zonas));
   const hechos = dias.find((d) => d.dia === hoy())?.hechos ?? [];
   const semana = dias.filter((d) => Date.now() - new Date(`${d.dia}T12:00`) < 7 * DIA && d.hechos.length).length;
-  const pendiente = ids.find((id) => !hechos.includes(id));
+  const pendiente = ids.find((id) => !hechos.includes(id)), fotos = [];
   pinta(h("section", { class: "pagina" },
     h("p", { class: "gigante" }, String(Math.round(ids.reduce((s, id) => s + duracion(id), 0) / 60))),
     h("h1", { class: "menor" }, `minutos hoy. Esta semana llevas ${semana} ${semana === 1 ? "día" : "días"}.`),
     h("p", {}, ultima ? `Elegida por tus dos zonas con más diferencia: ${ids.slice(0, 2).map((z) => NOMBRES[z].toLowerCase()).join(" y ")}.` : "Rutina general. Mide tu cara y la ajusto a tus zonas."),
     h("ul", { class: "lista" }, ids.map((id) => {
       const e = EJERCICIOS[id], si = hechos.includes(id);
-      return h("li", { class: si ? "fila hecho" : "fila" },
+      const foto = h("canvas", { class: "mini", "aria-hidden": "true" }); fotos.push([foto, id]);
+      return h("li", { class: si ? "fila hecho" : "fila" }, foto,
         h("h2", {}, e.nombre), h("span", { class: "menor" }, si ? "Hecho" : minutos(duracion(id))),
         h("p", { class: "menor" }, e.resumen, e.para ? ` ${e.para}` : ""),
         h("button", { class: "texto", "aria-label": `Abrir ${e.nombre}`, onclick: () => verEjercicio(id) }, "Abrir"));
     })),
     h("p", { class: "menor aparte" }, "Ningún ejercicio ha demostrado igualar la cara de un adulto. Tus fotos dirán si a ti te cambia algo."),
     pendiente ? h("button", { class: "boton", onclick: () => verEjercicio(pendiente) }, hechos.length ? "Seguir" : "Empezar") : null));
+  for (const [foto, id] of fotos) { if (!foto.isConnected) return; await miniatura(foto, id).catch(() => foto.remove()); }
 }
 
 function verEjercicio(id) {
   const e = EJERCICIOS[id];
-  let paso = 0, queda = e.pasos[0][1], corre = false, fin = 0;
+  let paso = 0, queda = e.pasos[0][1], corre = false, fin = 0, empezado = false, desde = performance.now();
   const cifra = h("p", { class: "gigante", role: "timer" }), texto = h("p", { class: "paso", "aria-live": "polite" });
+  const marco = h("div", { class: "marco", role: "img" }), fase = h("p", { class: "fase", "aria-hidden": "true" });
   const cuenta = h("p", { class: "menor" }), boton = h("button", { class: "boton" }, "Empezar");
-  const muestra = () => { cifra.textContent = queda; texto.textContent = e.pasos[paso][0]; cuenta.textContent = `${e.nombre}. Paso ${paso + 1} de ${e.pasos.length}`; };
+  const muestra = () => {
+    cifra.textContent = queda; texto.textContent = e.pasos[paso][0]; cuenta.textContent = `${e.nombre}. Paso ${paso + 1} de ${e.pasos.length}`;
+    marco.setAttribute("aria-label", `Cómo se hace: ${e.pasos[paso][0]}`);
+  };
   const pon = (si) => {
-    corre = si; boton.textContent = si ? "Pausa" : "Seguir"; clearInterval(reloj); despierto(si);
+    corre = si; empezado = true; boton.textContent = si ? "Pausa" : "Seguir"; clearInterval(reloj); despierto(si);
     if (si) { fin = Date.now() + queda * 1000; reloj = setInterval(tic, 200); }
   };
+  // El maniquí va con la cuenta atrás; antes de empezar enseña el paso en bucle.
+  const momento = () => ({ paso, t: corre ? Math.max(0, e.pasos[paso][1] - (fin - Date.now()) / 1000) : empezado ? e.pasos[paso][1] - queda : (performance.now() - desde) / 1000 });
   const tic = () => { queda = Math.max(0, Math.ceil((fin - Date.now()) / 1000)); if (queda) muestra(); else siguiente(); };
   const siguiente = async () => {
-    if (paso + 1 < e.pasos.length) { queda = e.pasos[++paso][1]; muestra(); if (corre) pon(true); return; }
+    if (paso + 1 < e.pasos.length) { queda = e.pasos[++paso][1]; muestra(); if (corre) pon(true); else { empezado = false; desde = performance.now(); boton.textContent = "Empezar"; } return; }
     clearInterval(reloj);
     const d = (await datos.dias()).find((x) => x.dia === hoy()) ?? { dia: hoy(), hechos: [] };
     if (!d.hechos.includes(id)) d.hechos.push(id);
@@ -224,11 +233,13 @@ function verEjercicio(id) {
   };
   boton.addEventListener("click", () => pon(!corre));
   muestra();
-  pinta(h("section", { class: "pagina crono" }, cuenta, cifra, texto,
+  const seccion = h("section", { class: "pagina crono" }, cuenta, cifra, marco, fase, texto,
     h("div", { class: "pie" }, boton,
       h("button", { class: "texto", onclick: siguiente }, "Siguiente paso"),
       h("button", { class: "texto", onclick: verRutina }, "Volver a la rutina")),
-    e.sabe || e.para ? h("p", { class: "menor" }, [e.sabe, e.para].filter(Boolean).join(" ")) : null));
+    e.sabe || e.para ? h("p", { class: "menor" }, [e.sabe, e.para].filter(Boolean).join(" ")) : null);
+  pinta(seccion);
+  animar(marco, id, momento, (f) => { fase.textContent = f; }).catch(() => seccion.classList.add("sin-imagen"));
 }
 
 /* ---------- Historial ---------- */
