@@ -1,0 +1,11 @@
+{
+  "name": "simetria-facial",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node servidor.mjs",
+    "movil": "node servidor.mjs --movil",
+    "test": "node --test \"test/*.test.mjs\""
+  }
+}
