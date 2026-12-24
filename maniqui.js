@@ -1,281 +1,247 @@
-// Pinta el maniquí 3D de los ejercicios con WebGL, sin librerías.
+// Pinta el muñeco 3D de los ejercicios con WebGL 2, sin librerías: media cara con piel y media con los músculos.
 // Medidas en cm: x hacia la izquierda de la persona, y hacia arriba, z hacia quien mira.
-const V = (a) => new Float32Array(a);
+// Un punto de la piel se da como [s, y]: s es el ángulo desde la nariz por 9 cm (negativo a la derecha de la persona; la oreja está en 16,7).
 const resta = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const suma = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 const punto = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cruz = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unidad = (a) => { const l = Math.hypot(...a) || 1; return a.map((v) => v / l); };
-const por = (A, B) => { const C = V(16); for (let c = 0; c < 4; c++) for (let f = 0; f < 4; f++) for (let k = 0; k < 4; k++) C[c * 4 + f] += A[k * 4 + f] * B[c * 4 + k]; return C; };
-const base = (x, y, z, t) => V([...x, 0, ...y, 0, ...z, 0, ...t, 1]);
-const IDENTIDAD = base([1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, 0]);
+const IDENTIDAD = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+/** Orden de los músculos en el mapa. */
+export const MUSCULOS = ["frente", "ojos", "nariz", "sonrisa", "labios", "carrillos", "mandibula", "barbilla", "cuello", "garganta", "nuca"];
+const CABEZA = 0, OJO = 1, DIENTE = 2, ENCIA = 3, MANO = 4, FLECHA = 5, CUERPO = 6, LINEA = 7, MAX_ESFERAS = 22;
 
-const VS = `attribute vec3 p; attribute vec3 n; attribute vec4 c;
-uniform mat4 vista, modelo, proy; uniform vec4 cuerpo; uniform float tipo;
-varying vec3 N, P; varying vec4 color; varying float alto;
+const VS = `#version 300 es
+layout(location=0) in vec4 p; layout(location=1) in vec4 n; layout(location=2) in vec4 r; layout(location=3) in vec4 l;
+layout(location=4) in vec4 d1; layout(location=5) in vec4 m1; layout(location=6) in vec4 d2; layout(location=7) in vec4 m2;
+uniform mat4 vp, modelo; uniform float esc, escR, atras, lado; uniform vec4 peso, muneca; uniform vec2 respira; uniform int tipo;
+out vec3 N, P, R; out float A, Sm, B, Ba;
+vec3 gira(vec3 v, vec3 e, float a){ return v * cos(a) + cross(e, v) * sin(a) + e * dot(e, v) * (1.0 - cos(a)); }
 void main(){
-  vec3 q = p; vec3 m = n; color = c;
-  if (tipo == 1.0) { // cuerpo: el cuello sigue a la cabeza y la barriga respira
-    float w = smoothstep(-15.0, -4.0, q.y) * (1.0 - smoothstep(7.0, 10.0, abs(q.x)));
-    q.z += cuerpo.x * w;
-    float b = exp(-dot((q.xy - vec2(0.0, -45.0)) / vec2(11.0, 10.0), (q.xy - vec2(0.0, -45.0)) / vec2(11.0, 10.0))) * smoothstep(-6.0, 2.0, q.z);
-    q.z += cuerpo.y * b * 3.4; m.y += cuerpo.y * b * (q.y + 45.0) * 0.03; m.x += cuerpo.y * b * q.x * 0.03;
-    color.rgb = mix(c.rgb, vec3(0.66, 0.06, 0.03), cuerpo.z * b * 0.8);
+  vec3 q = p.xyz * esc + d1.xyz * peso.z + d2.xyz * peso.w, m = n.xyz + (m1.xyz * peso.x + m2.xyz * peso.y) * 2.0;
+  A = clamp(l.x + m1.w * peso.x + m2.w * peso.y, 0.0, 1.0); Sm = clamp(mix(l.y, l.z, lado) + d1.w * peso.x + d2.w * peso.y, 0.0, 1.0); B = l.w; Ba = 0.0; R = r.xyz * escR;
+  if (tipo == ${MANO}) { B = smoothstep(-21.0, -13.0, q.y); q = gira(q, muneca.xyz, muneca.w * p.w); m = gira(m, muneca.xyz, muneca.w * p.w); }
+  else if (tipo != ${FLECHA} && tipo != ${LINEA}) q.z += atras * smoothstep(-15.0, -6.0, q.y);
+  if (tipo == ${CUERPO}) { // la barriga y un poco el pecho se llenan al coger aire
+    vec2 c = (q.xy - vec2(0.0, -46.0)) / vec2(11.0, 10.0); float b = exp(-dot(c, c)) * smoothstep(-2.4, 5.6, q.z), t = exp(-pow((q.y + 27.0) / 9.0, 2.0)) * smoothstep(-1.0, 6.0, q.z) * smoothstep(17.0, 9.0, abs(q.x));
+    q.z += respira.x * (b * 3.4 + t * 0.7); m.y += respira.x * b * (q.y + 46.0) * 0.03; m.x += respira.x * b * q.x * 0.03; Ba = b * respira.y;
   }
-  vec4 w4 = modelo * vec4(q, 1.0); alto = tipo == 2.0 ? p.y : w4.y;
-  vec4 v = vista * w4; P = v.xyz; N = (vista * modelo * vec4(m, 0.0)).xyz;
-  gl_Position = proy * v;
+  vec4 w = modelo * vec4(q, 1.0); P = w.xyz; N = mat3(modelo) * m; gl_Position = vp * w;
 }`;
-const FS = `precision highp float;
-varying vec3 N, P; varying vec4 color; varying float alto;
-uniform vec3 dentro; uniform vec2 corte; uniform float plano, flujo;
+const FS = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2DArray;
+in vec3 N, P, R; in float A, Sm, B, Ba; out vec4 o;
+uniform vec3 ojo, luz; uniform vec2 corte; uniform float flujo, signo; uniform int tipo, nesf;
+uniform float musculo[12], piel[12]; uniform vec4 esf[${MAX_ESFERAS}];
+uniform sampler2D mc, mr, pc, pr, gr; uniform sampler2DArray zona;
+vec3 lin(float r, float g, float b){ return pow(vec3(r, g, b) / 255.0, vec3(2.2)); }
+float grupo(ivec2 t){ return musculo[clamp(int(round(texelFetch(gr, t, 0).r * 255.0)), 0, 11)]; }
 void main(){
-  float a = smoothstep(corte.x, corte.y, alto);
-  if (a < 0.01) discard;
-  if (plano > 0.5) { // flechas: color liso con un brillo que avanza
-    float o = 0.86 + 0.14 * smoothstep(0.55, 1.0, sin((color.a * 1.0 - flujo) * 6.2832) * 0.5 + 0.5);
-    gl_FragColor = vec4(color.rgb * o * a, a); return;
+  float a = smoothstep(corte.x, corte.y, P.y) * B; if (tipo >= ${FLECHA} && tipo != ${CUERPO}) a = 1.0;
+  if (a < 0.004) discard;
+  vec3 n = normalize(N), v = normalize(ojo - P); if (!gl_FrontFacing) n = -n;
+  float gloss = 0.16, dureza = 24.0, esPiel = 0.0, oc = A, tapa = 1.0; vec3 b;
+  if (tipo == ${CABEZA}) {
+    float rho = max(length(R.xz - vec2(0.0, 2.0)), 0.5), s = atan(abs(R.x), R.z - 2.0) * 9.0, sg = R.x < 0.0 ? -1.0 : 1.0;
+    vec2 uv = vec2(s / 28.27433, (15.0 - R.y) / 35.0);
+    vec3 ds = vec3((R.z - 2.0) / rho, 0.0, -R.x / rho) * 9.0 / rho * sg, dy = vec3(0.0, 1.0, 0.0);
+    ds -= n * dot(ds, n); dy -= n * dot(dy, n);
+    float oreja = pow((s - 16.7) / 2.5, 2.0) + pow((R.y - 0.75) / 3.7, 2.0);
+    float bajo = R.y + 14.6 - 4.6 * smoothstep(5.0, 17.0, s), fin = min((oreja - 1.0) * 1.6, bajo);
+    // las derivadas se piden fuera del if: dentro no están definidas
+    vec3 tm = texture(mc, uv).rgb, hm = texture(mr, uv).rgb, tp = texture(pc, uv).rgb, hp = texture(pr, uv).rgb;
+    if (R.x > 0.0 && fin > 0.0) {
+      vec2 g = (hm.rg - 0.5) * 2.4; n = normalize(n - 0.85 * (g.x * ds + g.y * dy));
+      ivec2 z = textureSize(gr, 0); vec2 x = uv * vec2(z) - 0.5; ivec2 i = ivec2(floor(x)); vec2 f = fract(x);
+      float on = mix(mix(grupo(i), grupo(i + ivec2(1, 0)), f.x), mix(grupo(i + ivec2(0, 1)), grupo(i + ivec2(1, 1)), f.x), f.y);
+      float d = tm.r / 0.62; vec3 apag = lin(150.0, 124.0, 117.0), viv = lin(196.0, 34.0, 24.0), ten = lin(214.0, 204.0, 190.0);
+      b = mix(ten * (0.35 + 0.65 * tm.r / 0.8), mix(apag, viv, on) * pow(d, mix(1.7, 2.1, on)), tm.g); oc *= mix(1.0, hm.b, 0.75);
+      gloss = mix(0.30, 0.42, tm.g); dureza = 38.0;
+      float w = R.x + 0.012 * sin(R.y * 9.0); // canto de la piel cortada
+      vec3 canto = mix(lin(226.0, 196.0, 178.0), lin(178.0, 96.0, 84.0), smoothstep(0.03, 0.15, w));
+      b = mix(canto, b, smoothstep(0.13, 0.17, w)); b = mix(lin(200.0, 140.0, 125.0), b, smoothstep(0.06, 0.12, fin));
+    } else {
+      vec2 g = (hp.rg - 0.5) * 1.2; n = normalize(n - 0.9 * (g.x * ds + g.y * dy));
+      vec3 u = vec3(uv, 0.0); float rj = dot(texture(zona, u), vec4(piel[1], piel[2], piel[3], piel[4])) + dot(texture(zona, u + vec3(0.0, 0.0, 1.0)), vec4(piel[5], piel[6], piel[7], piel[8])) + dot(texture(zona, u + vec3(0.0, 0.0, 2.0)).rgb, vec3(piel[9], piel[10], piel[11])); rj *= smoothstep(-14.0, -11.0, R.y);
+      b = lin(203.0, 194.0, 184.0) * (0.90 + 0.20 * tp.b); b = mix(b, lin(176.0, 140.0, 130.0), tp.r * 0.75);
+      b = mix(b, lin(206.0, 74.0, 56.0), min(rj, 1.0) * 0.50); b = mix(b, lin(70.0, 60.0, 55.0), tp.g * 0.90); gloss = 0.15 + 0.12 * tp.r; esPiel = 1.0;
+    }
+  } else if (tipo == ${OJO}) {
+    vec3 e = vec3(R.x > 0.0 ? 3.10 : -3.10, 3.61, 8.05), d = normalize(R - e), fr = normalize(vec3(R.x > 0.0 ? 0.05 : -0.05, -0.03, 1.0));
+    float g = acos(clamp(dot(d, fr), -1.0, 1.0)) * 1.5, an = atan(d.y, d.x), ray = 0.5 + 0.5 * sin(an * 38.0 + 3.0 * sin(an * 7.0));
+    vec3 iris = vec3(0.13, 0.075, 0.042), ir = mix(iris * 0.55, iris * 1.5, ray * smoothstep(0.62, 0.25, g));
+    b = mix(lin(232.0, 227.0, 220.0), ir * smoothstep(0.68, 0.52, g), smoothstep(0.66, 0.60, g)); b = mix(b, vec3(0.004), smoothstep(0.27, 0.23, g)); gloss = 1.3; dureza = 260.0;
+  } else if (tipo == ${DIENTE}) { b = lin(238.0, 232.0, 220.0); gloss = 0.5; dureza = 60.0; }
+  else if (tipo == ${ENCIA}) { b = lin(170.0, 92.0, 86.0); gloss = 0.35; }
+  else if (tipo == ${MANO}) { b = lin(212.0, 200.0, 188.0); gloss = 0.14; esPiel = 1.0; }
+  else if (tipo == ${CUERPO}) { b = mix(lin(203.0, 194.0, 184.0), lin(206.0, 74.0, 56.0), Ba * 0.55); gloss = 0.15; esPiel = 1.0; }
+  else if (tipo == ${FLECHA}) { b = lin(222.0, 58.0, 38.0) * (0.85 + 0.45 * smoothstep(0.5, 1.0, sin((R.x - flujo) * 6.2832) * 0.5 + 0.5)); gloss = 0.35; }
+  else { o = vec4(0.09, 0.094, 0.1, 1.0); return; }
+  if (tipo == ${CABEZA} || tipo == ${CUERPO}) { // sombra de las manos
+    float t = 1.0, u = 1.0; for (int i = 0; i < nesf; i++) { vec3 e = esf[i].xyz - P; float d2 = dot(e, e), r = esf[i].w; if (d2 > 90.0) continue; float d = sqrt(d2);
+      t *= 1.0 - 0.55 * clamp(r * r / d2, 0.0, 1.0) * smoothstep(-0.2, 0.5, dot(n, e / d)); float al = dot(e, luz), dl = length(e - luz * al); if (al > 0.0) u *= 1.0 - 0.8 * smoothstep(r * 1.5, r * 0.45, dl) * smoothstep(6.0, 1.0, al); }
+    float cerca = smoothstep(-16.0, -12.0, P.y); oc *= mix(1.0, t, cerca); tapa = mix(1.0, u, cerca);
   }
-  vec3 n = normalize(N), v = normalize(-P); vec3 b = color.rgb;
-  if (!gl_FrontFacing) { gl_FragColor = vec4(dentro * a, a); return; }
-  float k = dot(n, normalize(vec3(-0.55, 0.62, 0.66)));
-  float luz = pow(clamp(k * 0.62 + 0.38, 0.0, 1.0), 1.35);
-  float relleno = clamp(dot(n, normalize(vec3(0.8, 0.05, 0.5))), 0.0, 1.0);
-  float cielo = n.y * 0.5 + 0.5;
-  float borde = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 3.0);
-  float brillo = pow(clamp(dot(n, normalize(normalize(vec3(-0.55, 0.62, 0.66)) + v)), 0.0, 1.0), 26.0);
-  vec3 r = b * (luz * vec3(1.05, 1.0, 0.94) * 0.98 + relleno * vec3(0.55, 0.62, 0.75) * 0.20 + cielo * 0.16 + 0.05) * color.a;
-  r += brillo * 0.10 + borde * vec3(0.75, 0.8, 0.9) * 0.10 * cielo;
-  gl_FragColor = vec4(pow(clamp(r, 0.0, 1.0), vec3(0.4545)) * a, a);
+  float k = dot(n, luz), dif = tipo == ${CABEZA} || tipo == ${CUERPO} ? clamp((k + 0.18) / 1.18, 0.0, 1.0) : max(k, 0.0); dif *= mix(1.0, Sm, 0.80) * tapa;
+  vec3 cielo = mix(vec3(0.30, 0.27, 0.25), vec3(0.62, 0.66, 0.72), n.y * 0.5 + 0.5), atrasL = vec3(-0.85 * signo, 0.1, 0.5);
+  vec3 L = vec3(1.32, 1.24, 1.14) * dif + cielo * 0.52 * oc + vec3(0.42, 0.48, 0.58) * max(dot(n, normalize(atrasL)), 0.0) * 0.62 * oc;
+  if (esPiel > 0.5) L += vec3(0.10, 0.03, 0.015) * smoothstep(0.35, 0.0, abs(k - 0.02)) * Sm; // la luz que atraviesa la piel
+  vec3 r = b * L, h1 = normalize(luz + v), h2 = normalize(normalize(atrasL + vec3(0.0, 0.25, 0.1)) + v); float fre = pow(1.0 - max(dot(n, v), 0.0), 4.0);
+  r += gloss * (pow(max(dot(n, h1), 0.0), dureza) * Sm + 0.35 * pow(max(dot(n, h2), 0.0), dureza) * oc) + fre * 0.16 * cielo * oc;
+  r = r * (1.0 + r * 0.12) / (1.0 + r * 0.42); o = vec4(pow(clamp(r * 1.12, 0.0, 1.0), vec3(0.4545)) * a, a);
 }`;
-const lin = (hex) => [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255) ** 2.2);
-const PIEL = lin("#C9C2B8"), VIVO = lin("#D4452F"), LABIO = lin("#A98F86"), CEJA = lin("#4A4644"), DIENTE = lin("#F4F1EA"), LENGUA = lin("#B4574F");
-const ROJO = [0.89, 0.24, 0.15], TINTA = [0.09, 0.094, 0.1];
 
 let archivo;
-const cargarModelo = () => (archivo ??= fetch(new URL("modelo/maniqui.bin", import.meta.url)).then(async (r) => {
-  if (!r.ok) throw new Error("sin maniquí");
-  const b = await r.arrayBuffer(), largo = new DataView(b).getUint32(0, true), o = 4 + largo;
-  const cab = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, largo)));
-  const partes = {};
-  for (const [k, p] of Object.entries(cab.partes)) partes[k] = {
-    v: V(new Int16Array(b, o + p.v, p.n * 3)).map((x) => x * cab.escala), i: new Uint16Array(b, o + p.i, p.t * 3),
-    sombra: p.sombra != null ? new Uint8Array(b, o + p.sombra, p.n) : null,
-  };
-  const campos = {};
-  for (const [k, c] of Object.entries(cab.campos)) campos[k] = { i: new Uint16Array(b, o + c.i, c.n), d: V(new Int16Array(b, o + c.d, c.n * 3)).map((x) => x * c.e) };
-  const zonas = {};
-  for (const [k, z] of Object.entries(cab.zonas)) zonas[k] = new Uint8Array(b, o + z, cab.partes.cabeza.n);
-  return { partes, campos, zonas, globos: cab.globos, eje: cab.eje_mandibula };
+const dir = (f) => new URL(`modelo/${f}`, import.meta.url);
+const trae = async (f) => { const r = await fetch(dir(f)); if (!r.ok) throw new Error(`falta ${f}`); return r; };
+const imagen = async (f) => createImageBitmap(await (await trae(f)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+const cargar = () => (archivo ??= Promise.all([
+  trae("muneco.bin").then((r) => r.arrayBuffer()),
+  ...["musculo-color.jpg", "musculo-relieve.jpg", "piel-color.jpg", "piel-relieve.jpg", "grupos.png"].map(imagen),
+]).then(([b, ...img]) => {
+  const largo = new DataView(b).getUint32(0, true);
+  return { b, o: 4 + largo, c: JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, largo))), img };
 }).catch((e) => { archivo = null; throw e; }));
 
-function normales(v, i, n = V(v.length)) {
-  n.fill(0);
-  for (let t = 0; t < i.length; t += 3) {
-    const a = i[t] * 3, b = i[t + 1] * 3, c = i[t + 2] * 3;
-    const x1 = v[b] - v[a], y1 = v[b + 1] - v[a + 1], z1 = v[b + 2] - v[a + 2], x2 = v[c] - v[a], y2 = v[c + 1] - v[a + 1], z2 = v[c + 2] - v[a + 2];
-    const x = y1 * z2 - z1 * y2, y = z1 * x2 - x1 * z2, z = x1 * y2 - y1 * x2;
-    n[a] += x; n[a + 1] += y; n[a + 2] += z; n[b] += x; n[b + 1] += y; n[b + 2] += z; n[c] += x; n[c + 1] += y; n[c + 2] += z;
-  }
-  for (let k = 0; k < n.length; k += 3) { const l = Math.sqrt(n[k] * n[k] + n[k + 1] * n[k + 1] + n[k + 2] * n[k + 2]) || 1; n[k] /= l; n[k + 1] /= l; n[k + 2] /= l; }
-  return n;
-}
-function esfera(c, r, f = 14, m = 22) {
-  const v = [], i = [];
-  for (let a = 0; a <= f; a++) for (let b = 0; b <= m; b++) {
-    const t = (a / f) * Math.PI, s = (b / m) * 2 * Math.PI, d = [Math.sin(t) * Math.sin(s), Math.cos(t), Math.sin(t) * Math.cos(s)];
-    v.push(...d.map((x, k) => c[k] + x * (r[k] ?? r)));
-    if (a < f && b < m) { const o = a * (m + 1) + b; i.push(o, o + m + 1, o + 1, o + 1, o + m + 1, o + m + 2); }
-  }
-  return { v: V(v), i: new Uint16Array(i) };
-}
-function dientes(y, alto) {
-  const v = [], i = [];
-  [0.36, 1.02, 1.6, 2.02].forEach((x, k) => [-1, 1].forEach((l) => {
-    const e = esfera([x * l, y, 4.15 - x * x * 0.42], [[0.36, 0.3, 0.32, 0.3][k], alto, 0.22], 8, 10), o = v.length / 3;
-    v.push(...e.v); i.push(...[...e.i].map((q) => q + o));
-  }));
-  return { v: V(v), i: new Uint16Array(i) };
-}
 /** Tubo con punta de flecha a lo largo de unos puntos. */
-function flecha(ps, r = 0.27, punta = true) {
-  const v = [], c = [], i = [], M = 10, total = ps.length;
-  const larg = [0]; for (let k = 1; k < total; k++) larg.push(larg[k - 1] + Math.hypot(...resta(ps[k], ps[k - 1])));
-  const L = larg[total - 1], cab = punta ? Math.min(r * 6.5, L * 0.55) : 0;
-  const en = (s) => { let k = 1; while (k < total - 1 && larg[k] < s) k++; const f = (s - larg[k - 1]) / (larg[k] - larg[k - 1] || 1); return suma(ps[k - 1], resta(ps[k], ps[k - 1]), f); };
-  const S = []; const pasos = Math.max(6, Math.round((L - cab) * 2.5));
-  for (let k = 0; k <= pasos; k++) S.push([((L - cab) * k) / pasos, k ? r : r * 0.6]);
-  if (punta) S.push([L - cab, r * 2.7], [L, 0.01]);
+function tubo(ps, r = 0.17, punta = true) {
+  const v = [], n = [], s5 = [], i = [], M = 14, larg = [0]; for (let k = 1; k < ps.length; k++) larg.push(larg[k - 1] + Math.hypot(...resta(ps[k], ps[k - 1])));
+  const L = larg.at(-1), cab = punta ? Math.min(r * 8, L * 0.5) : 0, pasos = Math.max(8, Math.round((L - cab) * 3)), S = [[0, 0.001], [0, r]];
+  const en = (s) => { let k = 1; while (k < ps.length - 1 && larg[k] < s) k++; return suma(ps[k - 1], resta(ps[k], ps[k - 1]), (s - larg[k - 1]) / (larg[k] - larg[k - 1] || 1)); };
+  for (let k = 0; k <= pasos; k++) S.push([((L - cab) * k) / pasos, r]);
+  if (punta) S.push([L - cab, r], [L - cab, r * 2.8], [L - cab, r * 2.8], [L, 0.01]); else S.push([L, 0.001]);
   S.forEach(([s, rad], k) => {
-    const p = en(s), t = unidad(resta(en(Math.min(L, s + 0.05)), en(Math.max(0, s - 0.05))));
-    const u = unidad(cruz(t, Math.abs(t[1]) > 0.8 ? [1, 0, 0] : [0, 1, 0])), w = cruz(t, u);
+    const p = en(s), t = unidad(resta(en(Math.min(L, s + 0.1)), en(Math.max(0, s - 0.1)))), u = unidad(cruz(t, Math.abs(t[1]) > 0.8 ? [1, 0, 0] : [0, 1, 0])), w = cruz(t, u);
+    const cono = punta && k >= S.length - 2, plano = punta && k >= S.length - 4 && !cono;
     for (let m = 0; m <= M; m++) {
-      const a = (m / M) * 2 * Math.PI; v.push(...suma(suma(p, u, Math.cos(a) * rad), w, Math.sin(a) * rad)); c.push(s / 5);
+      const a = (m / M) * 2 * Math.PI, d = suma(u.map((x) => x * Math.cos(a)), w, Math.sin(a)); v.push(...suma(p, d, rad), 1); s5.push(s / 5, 0, 0, 0);
+      n.push(...(plano ? t.map((x) => -x) : cono ? unidad(suma(d, t, 0.35)) : d), 0);
       if (k < S.length - 1 && m < M) { const o = k * (M + 1) + m; i.push(o, o + 1, o + M + 1, o + 1, o + M + 2, o + M + 1); }
     }
   });
-  return { v: V(v), i: new Uint16Array(i), c };
+  return { v: new Float32Array(v), n: new Float32Array(n), r: new Float32Array(s5), i: new Uint16Array(i) };
 }
 
-/** Crea un maniquí sobre un canvas. Devuelve { pinta(estado), tamano(), libera() }. */
+/** Crea un muñeco sobre un canvas. Devuelve { pinta(estado), tamano(), libera() }. */
 export async function crear(canvas) {
-  const M = await cargarModelo();
-  const gl = canvas.getContext("webgl", { alpha: true, antialias: true, premultipliedAlpha: true });
+  const { b: bytes, o: O, c: C, img } = await cargar();
+  const gl = canvas.getContext("webgl2", { alpha: true, antialias: true, premultipliedAlpha: true });
   if (!gl) throw new Error("sin WebGL");
   const prog = gl.createProgram();
-  for (const [t, s] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) {
-    const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o);
-    if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o));
-    gl.attachShader(prog, o);
-  }
-  ["p", "n", "c"].forEach((a, i) => gl.bindAttribLocation(prog, i, a));
-  gl.linkProgram(prog); gl.useProgram(prog);
-  const U = Object.fromEntries(["vista", "modelo", "proy", "cuerpo", "tipo", "dentro", "corte", "plano", "flujo"].map((u) => [u, gl.getUniformLocation(prog, u)]));
+  for (const [t, s] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); gl.attachShader(prog, x); }
+  gl.linkProgram(prog); if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getAttachedShaders(prog).map((x) => gl.getShaderInfoLog(x)).join(" ") || gl.getProgramInfoLog(prog));
+  gl.useProgram(prog); const vistos = {}, U = (n) => (vistos[n] ??= gl.getUniformLocation(prog, n));
 
-  const pieza = ({ v, i }, color, n = normales(v, i)) => {
-    const k = v.length / 3, c = V(k * 4);
-    for (let j = 0; j < k; j++) c.set(typeof color === "function" ? color(j, v, n) : [...color, 1], j * 4);
-    const b = [v, n, c].map((d) => { const x = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, x); gl.bufferData(gl.ARRAY_BUFFER, d, gl.DYNAMIC_DRAW); return x; });
-    const e = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, e); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, i, gl.STATIC_DRAW);
-    return { b, e, n: i.length, v, i, nor: n, c, suelta: () => [...b, e].forEach((x) => gl.deleteBuffer(x)) };
-  };
-  const sube = (pz, cual, d) => { gl.bindBuffer(gl.ARRAY_BUFFER, pz.b[cual]); gl.bufferSubData(gl.ARRAY_BUFFER, 0, d); };
-  const { cabeza, cuerpo, mano, oreja } = M.partes, Z = M.zonas;
-  const pz = {
-    cabeza: pieza({ v: cabeza.v.slice(), i: cabeza.i }, PIEL),
-    cuerpo: pieza(cuerpo, (j) => [...PIEL, cuerpo.sombra[j] / 255]),
-    mano: pieza(mano, lin("#DDD6CB")),
-    oreja: pieza(oreja, PIEL),
-    dientes: pieza(dientes(-4.0, 0.56), DIENTE), abajo: pieza(dientes(-4.85, 0.42), DIENTE),
-    lengua: pieza(esfera([0, -5.0, 1.9], [1.6, 0.6, 1.9]), LENGUA),
-  };
-  pz.lenguaArriba = pieza(esfera([0, -4.7, 2.3], [1.5, 1.35, 1.25], 20, 28), LENGUA);
-  pz.fondo = pieza(esfera([0, -5, 0.9], [3.4, 3.4, 1.1]), [0.02, 0.006, 0.006]);
-  const espejo = ({ v, i }) => { const w = v.slice(), k = i.slice(); for (let a = 0; a < w.length; a += 3) w[a] = -w[a]; for (let t = 0; t < k.length; t += 3) [k[t + 1], k[t + 2]] = [k[t + 2], k[t + 1]]; return { v: w, i: k }; };
-  pz.oreja_d = pieza(espejo(oreja), PIEL); pz.mano_i = pieza(espejo(mano), lin("#DDD6CB"));
-  pz.globos = M.globos.map(([x, y, z, r]) => pieza(esfera([x, y, z], r, 48, 64), (j, v) => {
-    const d = Math.hypot(v[j * 3] - x * 0.985, v[j * 3 + 1] - y); const fr = v[j * 3 + 2] > z;
-    return fr && d < 0.27 ? [0.01, 0.01, 0.012, 1] : fr && d < 0.62 ? [...lin("#4B3A30"), 1] : [...lin("#EFECE6"), 1];
-  }));
-
-  /** Punto de la piel más cercano y su normal, suavizados. */
-  const nCuerpo = pz.cuerpo.nor, nCabeza = normales(cabeza.v, cabeza.i);
-  function piel(q) {
-    let mejor = 1e9; const cerca = [];
-    for (const [v, n, s] of [[cabeza.v, nCabeza, 1], [cuerpo.v, nCuerpo, 1]]) for (let k = 0; k < v.length; k += 3) {
-      const d = Math.hypot(v[k] - q[0], v[k + 1] - q[1], v[k + 2] - q[2]) * s; if (d < mejor) mejor = d; if (d < 7) cerca.push([d, v, n, k]);
-    }
-    let w = 0, p = [0, 0, 0], m = [0, 0, 0];
-    for (const [d, v, n, k] of cerca) { const g = Math.exp(-((d - mejor) ** 2) / 1.1); w += g; for (let j = 0; j < 3; j++) { p[j] += v[k + j] * g; m[j] += n[k + j] * g; } }
-    return { p: p.map((x) => x / w), n: unidad(m) };
-  }
-  const caminos = new Map(), flechas = new Map();
-  /** Camino suave pegado a la piel que pasa por unos puntos. */
-  function camino(ps) {
-    const clave = JSON.stringify(ps); if (caminos.has(clave)) return caminos.get(clave);
-    const n = 28, sal = [];
-    for (let k = 0; k <= n; k++) {
-      const s = (k / n) * (ps.length - 1), a = Math.min(ps.length - 2, Math.floor(s)), f = s - a;
-      const [p0, p1, p2, p3] = [ps[Math.max(0, a - 1)], ps[a], ps[a + 1], ps[Math.min(ps.length - 1, a + 2)]];
-      sal.push(piel([0, 1, 2].map((j) => 0.5 * (2 * p1[j] + (p2[j] - p0[j]) * f + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * f * f + (3 * p1[j] - p0[j] - 3 * p2[j] + p3[j]) * f ** 3))));
-    }
-    caminos.set(clave, sal); return sal;
-  }
-  const enCamino = (c, s) => { const x = Math.min(0.9999, Math.max(0, s)) * (c.length - 1), a = Math.floor(x), f = x - a; return { p: suma(c[a].p, resta(c[a + 1].p, c[a].p), f), n: unidad(suma(c[a].n, resta(c[a + 1].n, c[a].n), f)) }; };
-
-  function dibuja(p, modelo = IDENTIDAD, op = {}) {
-    gl.uniformMatrix4fv(U.modelo, false, modelo);
-    gl.uniform1f(U.tipo, op.tipo ?? 0); gl.uniform1f(U.plano, op.plano ? 1 : 0); gl.uniform1f(U.flujo, op.flujo ?? 0);
-    gl.uniform2fv(U.corte, op.corte ?? [-999, -998]);
-    [3, 3, 4].forEach((t, i) => { gl.bindBuffer(gl.ARRAY_BUFFER, p.b[i]); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, t, gl.FLOAT, false, 0, 0); });
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, p.e); 
-    if (op.corte) { // se difumina: primero solo la profundidad, para que no se transparente la parte de atrás
-      gl.colorMask(false, false, false, false); gl.drawElements(gl.TRIANGLES, p.n, gl.UNSIGNED_SHORT, 0); gl.colorMask(true, true, true, true);
-    }
-    gl.drawElements(gl.TRIANGLES, p.n, gl.UNSIGNED_SHORT, 0);
-  }
-
-  const vc = pz.cabeza.v, cc = pz.cabeza.c; let ultimoColor;
-  // Cejas: dos tiras con grosor que siguen a la piel
-  const FILA = [[107, 55], [66, 65], [105, 52], [63, 53], [70, 46]], GRUESO = [0.3, 0.42, 0.42, 0.3, 0.06], PC = 16, MC = 8;
-  const cejas = [FILA, FILA.map((f) => f.map((i) => ({ 107: 336, 55: 285, 66: 296, 65: 295, 105: 334, 52: 282, 63: 293, 53: 283, 70: 300, 46: 276 })[i]))].map((fila) => {
-    const i = []; for (let a = 0; a < PC; a++) for (let b = 0; b < MC; b++) { const o = a * MC + b, q = a * MC + ((b + 1) % MC); i.push(o, q, o + MC, q, q + MC, o + MC); }
-    return { fila, p: pieza({ v: V((PC + 1) * MC * 3), i: new Uint16Array(i) }, CEJA) };
+  // Texturas
+  gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  const fino = gl.getExtension("EXT_texture_filter_anisotropic");
+  ["mc", "mr", "pc", "pr", "gr"].forEach((u, k) => {
+    gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); const g = u === "gr";
+    gl.texImage2D(gl.TEXTURE_2D, 0, g ? gl.R8 : gl.RGB8, g ? gl.RED : gl.RGB, gl.UNSIGNED_BYTE, img[k]);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    if (g) { gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); }
+    else { gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); if (fino) gl.texParameterf(gl.TEXTURE_2D, fino.TEXTURE_MAX_ANISOTROPY_EXT, 4); }
+    gl.uniform1i(U(u), k);
   });
-  function ponCeja({ fila, p }) {
-    const c = fila.map(([a, b]) => [0, 1, 2].map((j) => vc[a * 3 + j] * 0.45 + vc[b * 3 + j] * 0.55)), m = fila.map(([a]) => [0, 1, 2].map((j) => pz.cabeza.nor[a * 3 + j]));
-    for (let a = 0; a <= PC; a++) {
-      const s = (a / PC) * 4, k = Math.min(3, Math.floor(s)), f = s - k, q = (L, i) => L[Math.min(4, Math.max(0, i))];
-      const cr = (L) => [0, 1, 2].map((j) => { const [p0, p1, p2, p3] = [q(L, k - 1)[j], q(L, k)[j], q(L, k + 1)[j], q(L, k + 2)[j]]; return 0.5 * (2 * p1 + (p2 - p0) * f + (2 * p0 - 5 * p1 + 4 * p2 - p3) * f * f + (3 * p1 - p0 - 3 * p2 + p3) * f ** 3); });
-      const o = cr(c), n = unidad(cr(m)), t = unidad(resta(q(c, k + 1), q(c, k))), u = unidad(cruz(n, t)), g = (GRUESO[k] + (GRUESO[k + 1] - GRUESO[k]) * f) * Math.min(1, 0.35 + a / 3);
-      for (let b = 0; b < MC; b++) { const w = (b / MC) * 2 * Math.PI; p.v.set(suma(suma(o, u, Math.cos(w) * g), n, Math.sin(w) * 0.13 + 0.03), (a * MC + b) * 3); }
-    }
-    normales(p.v, p.i, p.nor); sube(p, 0, p.v); sube(p, 1, p.nor);
+  gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D_ARRAY, gl.createTexture());
+  gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, C.act, C.act, 3, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(bytes, O + C.activa, C.act * C.act * 12));
+  for (const [k, x] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, x);
+  gl.uniform1i(U("zona"), 5);
+
+  // Mallas
+  const bufer = (d, t = gl.ARRAY_BUFFER) => { const x = gl.createBuffer(); gl.bindBuffer(t, x); gl.bufferData(t, d, gl.STATIC_DRAW); return x; };
+  const atrib = (k, x, tipo) => { gl.bindBuffer(gl.ARRAY_BUFFER, x); gl.enableVertexAttribArray(k); gl.vertexAttribPointer(k, 4, tipo, tipo !== gl.FLOAT, 0, 0); };
+  const i16 = (o, n) => new Int16Array(bytes, O + o, n * 4), i8 = (o, n) => new Int8Array(bytes, O + o, n * 4), u8 = (o, n) => new Uint8Array(bytes, O + o, n * 4), ind = (o, t) => new Uint16Array(bytes, O + o, t);
+  for (const k of [2, 4, 5, 6, 7]) gl.vertexAttrib4f(k, 0, 0, 0, 0); // valor de lo que una malla no trae
+  gl.vertexAttrib4f(3, 1, 1, 1, 1);
+  const malla = (x) => { const vao = gl.createVertexArray(); gl.bindVertexArray(vao); atrib(0, bufer(i16(x.v, x.n)), gl.SHORT); atrib(1, bufer(i8(x.nor, x.n)), gl.BYTE); atrib(3, bufer(u8(x.luces, x.n)), gl.UNSIGNED_BYTE); if (x.rep != null) atrib(2, bufer(i16(x.rep, x.n)), gl.SHORT); return vao; };
+  const conIndice = (x) => { const vao = malla(x); bufer(ind(x.i, x.t), gl.ELEMENT_ARRAY_BUFFER); return { vao, desde: 0, t: x.t, e: x.e }; };
+  const vCab = malla(C), piezas = {}; { // las piezas de la cabeza comparten puntos: un solo índice con tramos
+    const total = Object.values(C.piezas).reduce((s, [, t]) => s + t, 0), junto = new Uint16Array(total); let d = 0;
+    for (const [k, [o, t]] of Object.entries(C.piezas)) { junto.set(ind(o, t), d); piezas[k] = { vao: vCab, desde: d * 2, t, e: C.e }; d += t; }
+    bufer(junto, gl.ELEMENT_ARRAY_BUFFER);
   }
+  const cuerpo = conIndice(C.cuerpo), manos3 = Object.fromEntries(Object.entries(C.manos).map(([k, m]) => [k, { ...conIndice(m), ...{ yemas: m.yemas, codo: m.codo, esf: m.esf } }]));
+  const gestos = {}; // se preparan la primera vez que hacen falta
+  const gesto = (k) => gestos[k] ??= (() => {
+    const g = C.gestos[k], i = new Uint16Array(bytes, O + g.i, g.n), d = i16(g.d, g.n), m = i8(g.m, g.n), D = new Int16Array(C.n * 4), M = new Int8Array(C.n * 4);
+    for (let a = 0; a < g.n; a++) for (let q = 0; q < 4; q++) { D[i[a] * 4 + q] = d[a * 4 + q]; M[i[a] * 4 + q] = m[a * 4 + q]; }
+    gl.bindVertexArray(null); return { d: bufer(D), m: bufer(M), e: g.e };
+  })();
+
+  // La piel como rejilla (ángulo, altura) -> radio: por ahí van las manos y las flechas
+  const [NS, NY] = C.rejilla, radio = new Uint16Array(bytes, O + C.radio, NS * NY);
+  const R = (s, y) => { const a = Math.min(NS - 1.001, Math.max(0, (Math.abs(s) / (Math.PI * 9)) * (NS - 1))), c = Math.min(NY - 1.001, Math.max(0, ((y + 19) / 34) * (NY - 1))), i = Math.floor(a), j = Math.floor(c), f = a - i, g = c - j, r = (u, w) => radio[(j + w) * NS + i + u] / 1000; return (r(0, 0) * (1 - f) + r(1, 0) * f) * (1 - g) + (r(0, 1) * (1 - f) + r(1, 1) * f) * g; };
+  const xyz = (s, y) => { const r = R(s, y), a = s / 9; return [Math.sin(a) * r, y, 2 + Math.cos(a) * r]; };
+  /** Punto de la piel y su normal, promediada en `h` cm. */
+  const piel = ([s, y], h) => { const n = unidad(cruz(resta(xyz(s + h, y), xyz(s - h, y)), resta(xyz(s, y + h), xyz(s, y - h)))); return { p: xyz(s, y), n }; };
+  const curva = (ps, u) => {
+    const s = Math.min(0.9999, Math.max(0, u)) * (ps.length - 1), a = Math.floor(s), f = s - a, q = (k) => ps[Math.min(ps.length - 1, Math.max(0, k))], [p0, p1, p2, p3] = [q(a - 1), q(a), q(a + 1), q(a + 2)];
+    return p1.map((_, j) => 0.5 * (2 * p1[j] + (p2[j] - p0[j]) * f + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * f * f + (3 * p1[j] - p0[j] - 3 * p2[j] + p3[j]) * f ** 3));
+  };
+
+  const flechas = new Map();
+  function flecha(f) {
+    const clave = JSON.stringify([f.piel, f.puntos, f.r, f.sale, f.linea]); if (flechas.has(clave)) return flechas.get(clave);
+    let ps = f.puntos;
+    if (f.piel) {
+      ps = Array.from({ length: 48 }, (_, k) => { const x = piel(curva(f.piel, k / 47), 0.8); return suma(x.p, x.n, f.sale ?? 0.6); });
+      for (let v = 0; v < 8; v++) ps = ps.map((p, k) => (k && k < ps.length - 1 ? p.map((x, j) => (ps[k - 1][j] + 2 * x + ps[k + 1][j]) / 4) : p));
+    }
+    const t = tubo(ps, f.r, !f.linea), vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+    [t.v, t.n, t.r].forEach((d, k) => atrib(k, bufer(d), gl.FLOAT)); bufer(t.i, gl.ELEMENT_ARRAY_BUFFER);
+    const p = { vao, desde: 0, t: t.i.length, e: 1 }; flechas.set(clave, p); return p;
+  }
+
+  /** Coloca una mano: dedos sobre el punto del camino (de piel, o en cm si trae `normal`), antebrazo hacia el codo. `dedos` puede girar de un extremo a otro. Se calcula en el lado izquierdo y se refleja para el derecho. */
+  function coloca(m) {
+    const M = manos3[m.pose ?? "yemas"], { p, n } = m.normal ? { p: curva(m.camino, m.s), n: unidad(m.normal) } : piel(curva(m.camino, m.s), 1.5);
+    const dd = m.dedos[0].length ? suma(m.dedos[0], resta(m.dedos[1], m.dedos[0]), m.s) : m.dedos, y = unidad(suma(dd, n, -punto(dd, n))), z = n.map((x) => -x), x = cruz(y, z), sep = 0.78 + (m.separa ?? 0);
+    const t = [0, 1, 2].map((j) => p[j] + n[j] * sep - (x[j] * M.yemas[0] + y[j] * M.yemas[1] + z[j] * M.yemas[2])), k = m.lado === "d" ? -1 : 1;
+    const c = unidad(m.codo), quiere = [punto(c, x), punto(c, y), punto(c, z)], eje = cruz(M.codo, quiere), ang = Math.min(1.25, Math.atan2(Math.hypot(...eje), punto(M.codo, quiere)));
+    const modelo = [x[0] * k, x[1], x[2], 0, y[0] * k, y[1], y[2], 0, z[0] * k, z[1], z[2], 0, t[0] * k, t[1], t[2], 1];
+    const esferas = M.esf.map(([a, b2, d, r]) => [0, 1, 2].map((j) => modelo[j] * a + modelo[4 + j] * b2 + modelo[8 + j] * d + modelo[12 + j]).concat(r));
+    return { M, modelo, muneca: [...unidad(eje), ang], esferas, k };
+  }
+
+  function dibuja(p, tipo, { modelo = IDENTIDAD, muneca = [0, 1, 0, 0], reves = false, escR = 1, difumina = false } = {}) {
+    gl.bindVertexArray(p.vao); gl.uniform1i(U("tipo"), tipo); gl.uniform1f(U("esc"), p.e); gl.uniform1f(U("escR"), escR); gl.uniformMatrix4fv(U("modelo"), false, modelo); gl.uniform4fv(U("muneca"), muneca); gl.frontFace(reves ? gl.CW : gl.CCW);
+    if (difumina) { gl.colorMask(false, false, false, false); gl.drawElements(gl.TRIANGLES, p.t, gl.UNSIGNED_SHORT, p.desde); gl.colorMask(true, true, true, true); } // primero la profundidad: así no se transparenta lo de atrás
+    gl.drawElements(gl.TRIANGLES, p.t, gl.UNSIGNED_SHORT, p.desde);
+  }
+
   function pinta(e) {
-    const { cara = {}, zonas = {}, camara = {}, atras = 0, respira = 0, barriga = 0, manos = [], flechas: fl = [], reloj = 0 } = e;
-    // Deformar la cara
-    vc.set(cabeza.v);
-    for (const [k, peso] of Object.entries(cara)) {
-      const c = M.campos[k]; if (!c || k === "mandibula" || !peso) continue;
-      for (let a = 0; a < c.i.length; a++) { const j = c.i[a] * 3; vc[j] += c.d[a * 3] * peso; vc[j + 1] += c.d[a * 3 + 1] * peso; vc[j + 2] += c.d[a * 3 + 2] * peso; }
-    }
-    const [ey, ez] = M.eje, ang = (cara.mandibula ?? 0) * 0.44;
-    if (ang) { const c = M.campos.mandibula; for (let a = 0; a < c.i.length; a++) {
-      const j = c.i[a] * 3, g = ang * c.d[a * 3], y = vc[j + 1] - ey, z = vc[j + 2] - ez;
-      vc[j + 1] = ey + y * Math.cos(g) - z * Math.sin(g); vc[j + 2] = ez + y * Math.sin(g) + z * Math.cos(g);
-    } }
-    normales(vc, cabeza.i, pz.cabeza.nor);
-    const color = JSON.stringify(zonas);
-    if (color !== ultimoColor) {
-      ultimoColor = color; const activas = Object.entries(zonas).filter(([z]) => Z[z]);
-      for (let j = 0; j < vc.length / 3; j++) {
-        let k = 0; for (const [z, f] of activas) k = Math.max(k, (Z[z][j] / 255) * f);
-        const l = (Z.labios[j] / 255) * 0.8;
-        for (let q = 0; q < 3; q++) { const c = PIEL[q] + (LABIO[q] - PIEL[q]) * l; cc[j * 4 + q] = c + (VIVO[q] - c) * k * 0.82; }
-        cc[j * 4 + 3] = 1;
-      }
-      sube(pz.cabeza, 2, cc);
-    }
-    cejas.forEach(ponCeja);
-    sube(pz.cabeza, 0, vc); sube(pz.cabeza, 1, pz.cabeza.nor);
+    const { cara = {}, musculos = {}, camara = {}, atras = 0, respira = 0, barriga = 0, manos = [], flechas: fl = [], reloj = 0 } = e;
+    const { giro = 0, alza = 0, dist = 74, mira = [0, 0, 3], campo = 24, corte = [-19, -14], luz } = camara, [w, h] = [canvas.width, canvas.height], lado = camara.lado ?? (w > h * 1.15 ? 0.17 : 0); // apaisado: deja sitio a la cuenta atrás
+    const g = (giro * Math.PI) / 180, a = (alza * Math.PI) / 180, z = [Math.sin(g) * Math.cos(a), Math.sin(a), Math.cos(g) * Math.cos(a)], x = unidad(cruz([0, 1, 0], z)), y = cruz(z, x), ojo = suma(mira, z, dist);
+    const F = 1 / Math.tan((campo * Math.PI) / 360), n1 = 5, n2 = 400, V = [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -punto(x, ojo), -punto(y, ojo), -punto(z, ojo), 1], pr = [(F * h) / w, 0, 0, 0, 0, F, 0, 0, -lado, 0, (n2 + n1) / (n1 - n2), -1, 0, 0, (2 * n2 * n1) / (n1 - n2), 0], vp = new Float32Array(16);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) vp[i * 4 + j] += pr[k * 4 + j] * V[i * 4 + k];
+    const signo = luz ?? (giro < -15 ? -1 : 1); // la luz entra por el lado que se mira
+    gl.uniformMatrix4fv(U("vp"), false, vp); gl.uniform3fv(U("ojo"), ojo); gl.uniform3f(U("luz"), C.luz[0] * signo, C.luz[1], C.luz[2]); gl.uniform1f(U("signo"), signo); gl.uniform1f(U("lado"), signo < 0 ? 1 : 0);
+    gl.uniform2fv(U("corte"), corte); gl.uniform1f(U("atras"), atras); gl.uniform2f(U("respira"), respira, barriga); gl.uniform1f(U("flujo"), reloj * 0.5);
+    const act = [new Float32Array(12), new Float32Array(12)]; // [derecha (piel), izquierda (músculos)]
+    for (const [k, v] of Object.entries(musculos)) { const i = MUSCULOS.indexOf(k) + 1; act[0][i] = v[0] ?? v; act[1][i] = v[1] ?? v; }
+    gl.uniform1fv(U("piel"), act[0]); gl.uniform1fv(U("musculo"), act[1]);
 
-    // Cámara
-    const { giro = 0, alza = 0, dist = 74, mira = [0, 0, -1], campo = 24, corte = [-24, -13] } = camara;
-    const [w, h] = [canvas.width, canvas.height], g = (giro * Math.PI) / 180, a = (alza * Math.PI) / 180;
-    const atrasV = [Math.sin(g) * Math.cos(a), Math.sin(a), Math.cos(g) * Math.cos(a)], der = unidad(cruz([0, 1, 0], atrasV)), arr = cruz(atrasV, der);
-    const ojo = suma(mira, atrasV, dist), f = 1 / Math.tan((campo * Math.PI) / 360), asp = w / h, [c1, c2] = [5, 300];
+    const activos = Object.entries(cara).filter(([, v]) => v > 0.001).slice(0, 2), peso = [0, 0, 0, 0];
+    gl.bindVertexArray(vCab);
+    for (let k = 0; k < 2; k++) {
+      if (!activos[k]) { gl.disableVertexAttribArray(4 + k * 2); gl.disableVertexAttribArray(5 + k * 2); continue; }
+      const q = gesto(activos[k][0]); gl.bindVertexArray(vCab); atrib(4 + k * 2, q.d, gl.SHORT); atrib(5 + k * 2, q.m, gl.BYTE); peso[k] = activos[k][1]; peso[k + 2] = activos[k][1] * q.e;
+    }
+    const puestas = manos.map(coloca), esf = puestas.flatMap((m) => m.esferas).slice(0, MAX_ESFERAS);
+    gl.uniform1i(U("nesf"), esf.length); if (esf.length) gl.uniform4fv(U("esf"), esf.flat());
+
     gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.CULL_FACE);
-    gl.uniformMatrix4fv(U.vista, false, V([der[0], arr[0], atrasV[0], 0, der[1], arr[1], atrasV[1], 0, der[2], arr[2], atrasV[2], 0, -punto(der, ojo), -punto(arr, ojo), -punto(atrasV, ojo), 1]));
-    gl.uniformMatrix4fv(U.proy, false, V([f / asp, 0, 0, 0, 0, f, 0, 0, 0, 0, (c2 + c1) / (c1 - c2), -1, 0, 0, (2 * c2 * c1) / (c1 - c2), 0]));
-    gl.uniform4f(U.cuerpo, atras, respira, barriga, 0); gl.uniform3f(U.dentro, 0.16, 0.07, 0.07);
-
-    const cab = base([1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, atras]);
-    dibuja(pz.cabeza, cab); dibuja(pz.oreja, cab); dibuja(pz.oreja_d, cab); pz.globos.forEach((x) => dibuja(x, cab)); cejas.forEach((x) => dibuja(x.p, cab));
-    if (ang > 0.02) {
-      dibuja(pz.fondo, cab); dibuja(pz.dientes, cab);
-      const [c, s] = [Math.cos(ang), Math.sin(ang)]; // los de abajo giran con la mandíbula
-      const baja = (por(cab, V([1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, ey - ey * c + ez * s, ez - ey * s - ez * c, 1]))); dibuja(pz.abajo, baja); dibuja(cara.lengua ? pz.lenguaArriba : pz.lengua, cara.lengua ? cab : baja);
-    }
-    dibuja(pz.cuerpo, IDENTIDAD, { tipo: 1, corte });
-
-    for (const f of fl) {
-      const clave = JSON.stringify([f.piel, f.puntos, f.r, f.punta, f.sale, f.hasta]);
-      if (!flechas.has(clave)) {
-        const ps = f.puntos ?? camino(f.piel).slice(0, Math.round(29 * (f.hasta ?? 1))).map((x) => suma(x.p, x.n, f.sale ?? 0.9)), t = flecha(ps, f.r, f.punta !== false);
-        const col = f.tinta ? TINTA : ROJO; flechas.set(clave, pieza(t, (j) => [...col, t.c[j]]));
-      }
-      dibuja(flechas.get(clave), f.cabeza ? cab : IDENTIDAD, { plano: 1, flujo: f.quieta ? 0 : reloj * 0.5 });
-    }
-    gl.enable(gl.CULL_FACE);
-    for (const m of manos) {
-      const { p, n } = enCamino(camino(m.camino), m.s), izq = m.lado === "i";
-      const y = unidad(suma(m.dedos, n, -punto(m.dedos, n))), x = cruz(y, n), sep = (m.separa ?? 0) + 0.75;
-      const z = unidad(suma(n, y, m.inclina ?? 0.3)), y2 = unidad(cruz(z, x)), loc = [m.dx ?? (izq ? -0.9 : 0.9), 5.6, -0.3];
-      const t = [0, 1, 2].map((j) => p[j] + n[j] * sep - (x[j] * loc[0] + y2[j] * loc[1] + z[j] * loc[2]));
-      dibuja(izq ? pz.mano_i : pz.mano, base(x, y2, z, t), { tipo: 2, corte: [-15.5, -8] });
-    }
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.uniform4f(U("peso"), 0, 0, 0, 0); dibuja(cuerpo, CUERPO, { difumina: true });
+    gl.uniform4fv(U("peso"), peso);
+    dibuja(piezas.globos, OJO, { escR: C.e }); if (cara.mandibula) { dibuja(piezas.dientes, DIENTE); dibuja(piezas.encias, ENCIA); }
+    dibuja(piezas.piel, CABEZA, { escR: C.e, difumina: true });
+    gl.uniform4f(U("peso"), 0, 0, 0, 0);
+    for (const m of puestas) dibuja(m.M, MANO, { modelo: m.modelo, muneca: m.muneca, reves: m.k < 0, difumina: true });
+    for (const f of fl) dibuja(flecha(f), f.linea ? LINEA : FLECHA);
+    gl.bindVertexArray(null);
   }
   return {
     pinta,

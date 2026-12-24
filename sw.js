@@ -1,9 +1,10 @@
 // Permite abrir la app sin conexión. Las piezas grandes salen de la caché; el resto, de la red si la hay.
-const CACHE = "eje-2";
+const CACHE = "eje-3";
 const FIJOS = /\/(vendor|modelo|fuentes|iconos)\//;
 const BASE = ["./", "estilo.css", "app.js", "simetria.js", "detector.js", "datos.js", "ejercicios.js", "guia.js", "movimientos.js", "maniqui.js", "corte.js", "cara-base.json",
   "manifest.webmanifest", "iconos/icono-180.png", "fuentes/BarlowCondensed-700.woff2", "fuentes/geist-latin.woff2",
-  "vendor/vision_bundle.mjs", "vendor/wasm/vision_wasm_internal.js", "vendor/wasm/vision_wasm_internal.wasm", "modelo/face_landmarker.task", "modelo/maniqui.bin"];
+  "vendor/vision_bundle.mjs", "vendor/wasm/vision_wasm_internal.js", "vendor/wasm/vision_wasm_internal.wasm", "modelo/face_landmarker.task", 
+  "modelo/muneco.bin", "modelo/grupos.png", "modelo/musculo-color.jpg", "modelo/musculo-relieve.jpg", "modelo/piel-color.jpg", "modelo/piel-relieve.jpg"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(BASE)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((n) => n !== CACHE).map((n) => caches.delete(n)))).then(() => self.clients.claim())); });
 self.addEventListener("fetch", (e) => {
